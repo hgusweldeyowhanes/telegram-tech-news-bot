@@ -6,16 +6,37 @@ from datetime import datetime, timezone
 from topics import Topic
 
 
+def _escape(text: str) -> str:
+    """Escape Telegram legacy-Markdown markers in text outside an entity."""
+    for ch in ("\\", "_", "*", "`", "["):
+        text = text.replace(ch, "\\" + ch)
+    return text
+
+
+def _bold_text(text: str) -> str:
+    """Telegram forbids escapes inside an entity, so drop chars that would close *bold*."""
+    return text.replace("*", "").replace("`", "'")
+
+
+def _link_text(text: str) -> str:
+    return text.replace("[", "(").replace("]", ")").replace("*", "").replace("_", " ")
+
+
+def _link_url(url: str) -> str:
+    return url.replace("(", "%28").replace(")", "%29")
+
+
 def format_article(index: int, article: dict, topic: Topic | None = None) -> str:
-    title = article.get("title", "No title")
+    title = _bold_text(article.get("title") or "No title")
     summary = article.get("summary") or article.get("description") or "No summary available."
-    url = article.get("url", "")
-    source = article.get("source", {}).get("name", "Unknown")
+    url = _link_url(article.get("url") or "")
+    source = _escape(article.get("source", {}).get("name") or "Unknown")
     published = (article.get("publishedAt") or "")[:10]
     emoji = topic.emoji if topic else "📌"
 
     if len(summary) > 300:
         summary = summary[:297] + "..."
+    summary = _escape(summary)
 
     return (
         f"{emoji} *{index}. {title}*\n\n"
@@ -38,12 +59,13 @@ def format_digest_body(articles: list[dict], topic: Topic) -> str:
     """Single-message briefing: numbered titles + one-line summaries."""
     lines = [format_digest_header(topic, len(articles))]
     for i, article in enumerate(articles, 1):
-        title = article.get("title", "No title")
+        title = _bold_text(article.get("title") or "No title")
         summary = article.get("summary") or article.get("description") or ""
-        url = article.get("url", "")
-        source = article.get("source", {}).get("name", "Unknown")
+        url = _link_url(article.get("url") or "")
+        source = _link_text(article.get("source", {}).get("name") or "Unknown")
         if len(summary) > 160:
             summary = summary[:157] + "..."
+        summary = _escape(summary)
         lines.append(f"*{i}. {title}*\n{summary}\n[{source} →]({url})\n")
     lines.append("─" * 28)
     lines.append("🔔 Reply /ai /cyber /startups for topic digests.")

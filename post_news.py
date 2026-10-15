@@ -7,6 +7,7 @@ import os
 
 from dotenv import load_dotenv
 from telegram import Bot
+from telegram.error import BadRequest
 
 from dedupe import DedupeStore
 from formatter import format_article, format_digest_body, format_digest_header, format_footer
@@ -29,6 +30,17 @@ ARTICLE_COUNT = int(os.getenv("ARTICLE_COUNT", "5"))
 DIGEST_MODE = os.getenv("DIGEST_MODE", "1").strip().lower() not in {"0", "false", "no"}
 TOPIC_KEY = os.getenv("DEFAULT_TOPIC", DEFAULT_TOPIC).strip().lower() or DEFAULT_TOPIC
 DEDUPE_PATH = os.getenv("DEDUPE_PATH", "data/posted_urls.json")
+
+
+async def send(bot: Bot, text: str, **kwargs) -> None:
+    try:
+        await bot.send_message(chat_id=CHANNEL_ID, text=text, **kwargs)
+    except BadRequest as e:
+        if kwargs.get("parse_mode") is None:
+            raise
+        logger.warning("Markdown rejected (%s); resending as plain text.", e)
+        kwargs.pop("parse_mode")
+        await bot.send_message(chat_id=CHANNEL_ID, text=text, **kwargs)
 
 
 async def post_once() -> None:
@@ -63,42 +75,29 @@ async def post_once() -> None:
         if DIGEST_MODE:
             body = format_digest_body(articles, topic)
             if len(body) <= 4000:
-                await bot.send_message(
-                    chat_id=CHANNEL_ID,
-                    text=body,
-                    parse_mode="Markdown",
-                    disable_web_page_preview=True,
-                )
+                await send(bot, body, parse_mode="Markdown", disable_web_page_preview=True)
             else:
-                await bot.send_message(
-                    chat_id=CHANNEL_ID,
-                    text=format_digest_header(topic, len(articles)),
-                    parse_mode="Markdown",
-                )
+                await send(bot, format_digest_header(topic, len(articles)), parse_mode="Markdown")
                 for i, article in enumerate(articles, 1):
-                    await bot.send_message(
-                        chat_id=CHANNEL_ID,
-                        text=format_article(i, article, topic),
+                    await send(
+                        bot,
+                        format_article(i, article, topic),
                         parse_mode="Markdown",
                         disable_web_page_preview=False,
                     )
                     await asyncio.sleep(1.2)
-                await bot.send_message(chat_id=CHANNEL_ID, text=format_footer(topic))
+                await send(bot, format_footer(topic))
         else:
-            await bot.send_message(
-                chat_id=CHANNEL_ID,
-                text=format_digest_header(topic, len(articles)),
-                parse_mode="Markdown",
-            )
+            await send(bot, format_digest_header(topic, len(articles)), parse_mode="Markdown")
             for i, article in enumerate(articles, 1):
-                await bot.send_message(
-                    chat_id=CHANNEL_ID,
-                    text=format_article(i, article, topic),
+                await send(
+                    bot,
+                    format_article(i, article, topic),
                     parse_mode="Markdown",
                     disable_web_page_preview=False,
                 )
                 await asyncio.sleep(1.5)
-            await bot.send_message(chat_id=CHANNEL_ID, text=format_footer(topic))
+            await send(bot, format_footer(topic))
 
     store.mark_many(articles)
     logger.info("Posted %s articles for topic=%s.", len(articles), topic.key)
